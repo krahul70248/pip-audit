@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pretend  # type: ignore
+import pytest
 from packaging.version import Version
 from platformdirs import user_cache_path
 
@@ -78,3 +79,20 @@ def test_delete_legacy_cache_dir(monkeypatch, tmp_path):
 
     _get_cache_dir(None, use_pip=False)
     assert not legacy.exists()
+
+@pytest.mark.parametrize("operation", ["replace", "fsync"])
+def test_safe_cache_cleans_up_failed_write(monkeypatch, tmp_path, operation):
+    file_cache = cache._SafeFileCache(tmp_path)
+    key = "https://example.invalid/cache-key"
+    file_cache.set(key, b"previous value")
+    original_files = sorted(p for p in tmp_path.rglob("*") if p.is_file())
+    assert len(original_files) == 1
+
+    def fail(*args, **kwargs):
+        raise OSError("simulated cache write failure")
+
+    monkeypatch.setattr(cache.os, operation, fail)
+    file_cache.set(key, b"new value")
+
+    assert file_cache.get(key) == b"previous value"
+    assert sorted(p for p in tmp_path.rglob("*") if p.is_file()) == original_files

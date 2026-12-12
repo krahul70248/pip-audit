@@ -132,16 +132,25 @@ class _SafeFileCache(FileCache):
         # write to the cache in a similar way to how `pip` does it. We create a temporary file,
         # then atomically replace the actual cache key's filename with it. This ensures
         # that other concurrent `pip` or `pip-audit` instances don't read partial data.
-        with NamedTemporaryFile(delete=False, dir=os.path.dirname(name)) as io:
-            io.write(value)
+        temp_name = None
+        try:
+            with NamedTemporaryFile(delete=False, dir=os.path.dirname(name)) as io:
+                temp_name = io.name
+                io.write(value)
 
-            # NOTE(ww): Similar to what `pip` does in `adjacent_tmp_file`.
-            io.flush()
-            os.fsync(io.fileno())
+                # NOTE(ww): Similar to what `pip` does in `adjacent_tmp_file`.
+                io.flush()
+                os.fsync(io.fileno())
 
-        # NOTE(ww): Windows won't let us rename the temporary file until it's closed,
-        # which is why we call `os.replace()` here rather than in the `with` block above.
-        os.replace(io.name, name)
+            # NOTE(ww): Windows won't let us rename the temporary file until it's closed.
+            os.replace(temp_name, name)
+            temp_name = None
+        finally:
+            if temp_name is not None:
+                try:
+                    os.unlink(temp_name)
+                except FileNotFoundError:
+                    pass
 
     def delete(self, key: str) -> None:  # pragma: no cover
         try:
