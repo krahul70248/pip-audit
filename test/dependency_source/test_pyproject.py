@@ -97,7 +97,13 @@ dependencies = [
 
 def test_pyproject_source_virtualenv_error(monkeypatch, req_file):
     class MockVirtualEnv:
-        def __init__(self, install_args: list[str], state: AuditState) -> None:
+        def __init__(
+            self,
+            install_args: list[str],
+            index_url: str | None,
+            extra_index_urls: list[str],
+            state: AuditState,
+        ) -> None:
             pass
 
         def create(self, dir: Path) -> None:
@@ -173,3 +179,51 @@ def test_pyproject_source_fix_no_deps(monkeypatch, req_file):
     # We log a warning when we find a `pyproject.toml` file with no dependencies
     assert len(logger.warning.calls) == 1
     _check_file(source.filename, {"project": {}})
+
+
+@pytest.mark.parametrize(
+    "index_url, extra_index_urls, expected_args",
+    [
+        (None, [], []),
+        (
+            "https://primary.example.invalid/simple",
+            [],
+            ["--index-url", "https://primary.example.invalid/simple"],
+        ),
+        (
+            None,
+            ["https://extra.example.invalid/simple"],
+            ["--extra-index-url", "https://extra.example.invalid/simple"],
+        ),
+        (
+            "https://primary.example.invalid/simple",
+            ["https://extra.example.invalid/simple", "https://mirror.example.invalid/simple"],
+            [
+                "--index-url",
+                "https://primary.example.invalid/simple",
+                "--extra-index-url",
+                "https://extra.example.invalid/simple",
+                "--extra-index-url",
+                "https://mirror.example.invalid/simple",
+            ],
+        ),
+    ],
+)
+def test_pyproject_source_preserves_index_options(
+    monkeypatch, tmp_path, index_url, extra_index_urls, expected_args
+):
+    filename = tmp_path / "pyproject.toml"
+    filename.write_text('[project]\ndependencies = ["example==1.0"]\n', encoding="utf-8")
+    captured_args = []
+
+    def fake_create(self, _env_dir):
+        captured_args.extend(self._index_url_args)
+        self._packages = [("example", Version("1.0"))]
+
+    monkeypatch.setattr(pyproject.VirtualEnv, "create", fake_create)
+    source = pyproject.PyProjectSource(
+        filename, index_url=index_url, extra_index_urls=extra_index_urls
+    )
+
+    assert list(source.collect()) == [ResolvedDependency("example", Version("1.0"))]
+    assert captured_args == expected_args
