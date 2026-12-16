@@ -408,8 +408,35 @@ def _parse_args(parser: argparse.ArgumentParser) -> argparse.Namespace:  # pragm
     return args
 
 
+def _validate_input_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """Validate options against the selected dependency source."""
+    if args.project_path is None and args.locked:
+        parser.error("The --locked flag can only be used with a project path")
+
+    # Index configuration is useful for requirements and unlocked projects only.
+    if args.requirements is None and (args.project_path is None or args.locked):
+        if args.index_url:
+            parser.error("The --index-url flag requires a requirements file or unlocked project")
+        if args.extra_index_urls:
+            parser.error(
+                "The --extra-index-url flag requires a requirements file or unlocked project"
+            )
+
+    if args.requirements is None:
+        if args.require_hashes:
+            parser.error("The --require-hashes flag can only be used with --requirement (-r)")
+        elif args.no_deps:
+            parser.error("The --no-deps flag can only be used with --requirement (-r)")
+        elif args.disable_pip:
+            parser.error("The --disable-pip flag can only be used with --requirement (-r)")
+
+
 def _dep_source_from_project_path(
-    project_path: Path, index_url: str, extra_index_urls: list[str], locked: bool, state: AuditState
+    project_path: Path,
+    index_url: str | None,
+    extra_index_urls: list[str],
+    locked: bool,
+    state: AuditState,
 ) -> DependencySource:  # pragma: no cover
     # If the user has passed `--locked`, we check for `pylock.*.toml` files.
     if locked:
@@ -444,6 +471,7 @@ def audit() -> None:  # pragma: no cover
     """
     parser = _parser()
     args = _parse_args(parser)
+    _validate_input_args(parser, args)
 
     service: VulnerabilityService
     if args.vulnerability_service is VulnerabilityServiceChoice.Osv:
@@ -458,24 +486,6 @@ def audit() -> None:  # pragma: no cover
     output_desc = args.desc.to_bool(args.format)
     output_aliases = args.aliases.to_bool(args.format)
     formatter = args.format.to_format(output_desc, output_aliases)
-
-    # Check for flags that are only valid with project paths
-    if args.project_path is None:
-        if args.locked:
-            parser.error("The --locked flag can only be used with a project path")
-
-    # Check for flags that are only valid with requirements files
-    if args.requirements is None:
-        if args.require_hashes:
-            parser.error("The --require-hashes flag can only be used with --requirement (-r)")
-        elif args.index_url:
-            parser.error("The --index-url flag can only be used with --requirement (-r)")
-        elif args.extra_index_urls:
-            parser.error("The --extra-index-url flag can only be used with --requirement (-r)")
-        elif args.no_deps:
-            parser.error("The --no-deps flag can only be used with --requirement (-r)")
-        elif args.disable_pip:
-            parser.error("The --disable-pip flag can only be used with --requirement (-r)")
 
     # Nudge users to consider alternate workflows.
     if args.require_hashes and args.no_deps:
