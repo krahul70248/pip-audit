@@ -232,3 +232,34 @@ def test_environment_variable(monkeypatch):
     assert args.output == Path("/tmp/fake")
     assert not args.progress_spinner
     assert args.vulnerability_service == VulnerabilityServiceChoice.Osv
+
+
+@pytest.mark.parametrize(
+    "input_args, accepted",
+    [
+        (["-r", "requirements.txt"], True),
+        (["."], True),
+        ([], False),
+        ([".", "--locked"], False),
+    ],
+)
+@pytest.mark.parametrize("flag", ["--index-url", "--extra-index-url"])
+def test_index_options_match_dependency_source(input_args, accepted, flag, capsys):
+    parser = pip_audit._cli._parser()
+    args = parser.parse_args([*input_args, flag, "https://index.example.invalid/simple"])
+    if accepted:
+        pip_audit._cli._validate_input_args(parser, args)
+    else:
+        with pytest.raises(SystemExit) as exc:
+            pip_audit._cli._validate_input_args(parser, args)
+        assert exc.value.code == 2
+        assert flag in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("flag", ["--require-hashes", "--no-deps", "--disable-pip"])
+def test_requirements_only_options_still_rejected_for_project(flag):
+    parser = pip_audit._cli._parser()
+    args = parser.parse_args([".", flag])
+    with pytest.raises(SystemExit) as exc:
+        pip_audit._cli._validate_input_args(parser, args)
+    assert exc.value.code == 2
