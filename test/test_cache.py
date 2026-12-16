@@ -80,19 +80,50 @@ def test_delete_legacy_cache_dir(monkeypatch, tmp_path):
     _get_cache_dir(None, use_pip=False)
     assert not legacy.exists()
 
+
 @pytest.mark.parametrize("operation", ["replace", "fsync"])
-def test_safe_cache_cleans_up_failed_write(monkeypatch, tmp_path, operation):
+@pytest.mark.parametrize("initial_value", [None, b"previous value"])
+def test_safe_cache_cleans_up_failed_write(monkeypatch, tmp_path, operation, initial_value):
     file_cache = cache._SafeFileCache(tmp_path)
     key = "https://example.invalid/cache-key"
-    file_cache.set(key, b"previous value")
+    if initial_value is not None:
+        file_cache.set(key, initial_value)
     original_files = sorted(p for p in tmp_path.rglob("*") if p.is_file())
-    assert len(original_files) == 1
+    assert len(original_files) == (0 if initial_value is None else 1)
 
     def fail(*args, **kwargs):
         raise OSError("simulated cache write failure")
 
     monkeypatch.setattr(cache.os, operation, fail)
     file_cache.set(key, b"new value")
+
+    assert file_cache.get(key) == initial_value
+    assert sorted(p for p in tmp_path.rglob("*") if p.is_file()) == original_files
+
+
+def test_safe_cache_successful_write_replaces_old_entry(tmp_path):
+    file_cache = cache._SafeFileCache(tmp_path)
+    key = "https://example.invalid/cache-key"
+    file_cache.set(key, b"previous value")
+    file_cache.set(key, b"new value")
+
+    assert file_cache.get(key) == b"new value"
+    assert len([p for p in tmp_path.rglob("*") if p.is_file()]) == 1
+
+
+def test_safe_cache_preserves_error_when_temporary_file_disappears(monkeypatch, tmp_path):
+    file_cache = cache._SafeFileCache(tmp_path)
+    key = "https://example.invalid/cache-key"
+    file_cache.set(key, b"previous value")
+    original_files = sorted(p for p in tmp_path.rglob("*") if p.is_file())
+
+    def remove_then_fail(source, destination):
+        Path(source).unlink()
+        raise OSError("simulated replace failure")
+
+    monkeypatch.setattr(cache.os, "replace", remove_then_fail)
+    with pytest.raises(OSError, match="simulated replace failure"):
+        file_cache._set_impl(key, b"new value")
 
     assert file_cache.get(key) == b"previous value"
     assert sorted(p for p in tmp_path.rglob("*") if p.is_file()) == original_files
